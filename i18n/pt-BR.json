@@ -1,0 +1,9 @@
+{
+  "fan": "Ventilador (%1)",
+  "guardCooling": "Resfriando até %1 °C",
+  "throttles": "Throttling desde a inicialização",
+  "powerNeedsRoot": "O Linux só mostra o consumo do processador para o root. Instale o CPU Boss para ver aqui.",
+  "allRunning": "Todos rodando",
+  "containers": "CONTÊINERES",
+  "noContainers": "Nenhum contêiner rodando"
+}

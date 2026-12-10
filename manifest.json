@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "id": "io.github.clarkesp.omarchy-everything",
+  "name": "Omarchy Everything",
+  "version": "0.1.0",
+  "author": "clarkesp",
+  "license": "MIT",
+  "description": "Every vital in one screen-sized drop-down: CPU, memory, temperatures, power, network, storage, processes and services.",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "Panel.qml"
+  },
+  "barWidget": {
+    "displayName": "Omarchy Everything",
+    "description": "A screen-sized drop-down with every system vital.",
+    "category": "System",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}
