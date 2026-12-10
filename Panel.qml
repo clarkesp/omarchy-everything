@@ -9,13 +9,15 @@ import "Model.js" as Model
 // Omarchy Everything: a bar icon that drops down a screen-sized panel with
 // the ten-thousand-foot view of the machine: the time, everything the bar
 // shows, CPU, memory, temperatures, power, network, storage, processes,
-// Docker, Chromium, Zed and services. Click a card for the detail behind it.
+// Docker, Chromium, Zed and services, every widget on the bar, caches and
+// installed packages. Click a card for the detail behind it.
 //
 // It reads nothing while closed. While open, collect.sh takes a read-only
 // snapshot once a second (the slower parts every five), and Model.js turns
-// it into numbers. The deeper looks in scan.sh run only when a card is
-// clicked; only the home-folder scan saves anything (its result, under
-// ~/.cache/omarchy-everything). No root, no network.
+// it into numbers. The deeper looks (scan.sh, caches.sh, packages.sh) run
+// only when a card is clicked; only the home-folder scan saves anything (its
+// result, under ~/.cache/omarchy-everything). A cache is cleared only after
+// a second, confirming click. No root, no network.
 Panel {
   id: root
   moduleName: "io.github.clarkesp.omarchy-everything"
@@ -26,6 +28,9 @@ Panel {
   function localPath(name) { return decodeURIComponent(String(Qt.resolvedUrl(name)).replace(/^file:\/\//, "")) }
   readonly property string collectScript: localPath("collect.sh")
   readonly property string scanScript: localPath("scan.sh")
+  readonly property string cachesScript: localPath("caches.sh")
+  readonly property string packagesScript: localPath("packages.sh")
+  readonly property string namesScript: localPath("names.sh")
   readonly property string home: Quickshell.env("HOME") || ""
 
   // ---------- Live readings ----------
@@ -89,6 +94,29 @@ Panel {
   property var browserScan: null
   property var zedScan: null
   property bool quickScanning: false
+
+  // Caches: measured when the caches view opens. A clear takes two clicks:
+  // the first arms confirmId, the second (within a few seconds) clears.
+  property var cacheItems: null
+  property bool cachesLoading: false
+  property string confirmId: ""
+  property real armedAt: 0
+  property string clearingId: ""
+  property real clearingSize: 0
+  property string cacheMessage: ""
+
+  // Packages: read when the packages view opens.
+  property var packages: null
+  property bool packagesLoading: false
+  property string packageMode: "manager"
+  property string packageFilter: ""
+  readonly property var packageTotalsNow: Model.packageTotals(packages || [])
+  readonly property var packageGroupsNow: Model.packageGroups(packages || [], packageMode, packageFilter, packageFilter !== "" ? 200 : 25)
+
+  // The bar's widgets, from the bar's live layout: a widget added to the
+  // bar later shows here too. Names come from the shell's plugin list.
+  property var shellPlugins: []
+  readonly property var barApps: Model.barApps(root.bar ? root.bar.layoutConfig : ({}), shellPlugins, root.moduleName)
 
   // Derived from the process table.
   readonly property var topCpu: Model.topBy(processTable, "cpu", 8)
@@ -167,6 +195,107 @@ Panel {
     root.detail = name
     if (name === "storage" && !root.storageScan && !root.storageScanning) loadSavedStorage()
     if (name === "docker" || name === "browser" || name === "zed") runQuickScan(name)
+    if (name === "caches" && !root.cacheItems) loadCaches()
+    if (name === "packages" && !root.packages) loadPackages()
+  }
+
+  function loadCaches() {
+    if (cacheLister.running) return
+    root.cachesLoading = true
+    cacheLister.running = true
+  }
+
+  // First click arms, second clears. Only ids caches.sh listed get here, and
+  // caches.sh checks the id again before touching anything.
+  function clearCache(item) {
+    if (cacheClearer.running) return
+    if (root.confirmId !== item.id) {
+      root.confirmId = item.id
+      root.armedAt = Date.now()
+      confirmTimeout.restart()
+      return
+    }
+    // A double-click is one decision, not two: the confirming click has to
+    // come a moment after the first.
+    if (Date.now() - root.armedAt < 700) return
+    root.confirmId = ""
+    root.clearingId = item.id
+    root.clearingSize = item.size
+    root.cacheMessage = ""
+    cacheClearer.command = ["sh", root.cachesScript, "clear", item.id]
+    cacheClearer.running = true
+  }
+
+  function cancelClear() { root.confirmId = "" }
+
+  function loadPackages() {
+    if (packageLister.running) return
+    root.packagesLoading = true
+    packageLister.running = true
+  }
+
+  function cacheLabel(item) {
+    var key = "cache." + item.id
+    var t = strings.t(key)
+    return item.other || t === key ? item.name : t
+  }
+  function cacheHint(item) {
+    if (item.other) return strings.t("cacheHint.other")
+    var key = "cacheHint." + item.id
+    var t = strings.t(key)
+    return t === key ? "" : t
+  }
+  function groupLabel(key) {
+    if (root.packageMode === "reason") return key === "explicit" ? strings.t("asked") : strings.t("dependencies")
+    return key
+  }
+
+  // ---------- The bar's widgets ----------
+  function openBarApp(app) {
+    if (app.action === "summon") Util.execArgv(["omarchy-shell", "shell", "summon", app.id, "{}"])
+    else if (app.action === "update") { root.close(); Util.execArgv(["omarchy-launch-floating-terminal-with-presentation", "omarchy-update"]) }
+    else if (app.action === "keyboard") { Util.execArgv(["hyprctl", "switchxkblayout", "all", "next"]); root.refreshSoon() }
+    else if (app.action === "desktop") root.showDetail("desktop")
+  }
+
+  // A small action some tiles offer without leaving the drop-down.
+  function quickActionFor(id) {
+    if (id === "omarchy.audio" && root.volume.percent >= 0) return { icon: root.volume.muted ? "󰕾" : "󰝟", tip: root.volume.muted ? strings.t("unmute") : strings.t("mute") }
+    if ((id === "omarchy.mv7plus" || id === "omarchy.microphone") && root.mic.percent >= 0) return { icon: root.mic.muted ? "󰍬" : "󰍭", tip: root.mic.muted ? strings.t("unmute") : strings.t("mute") }
+    if (id === "omarchy.bluetooth" && root.slowSeen) return { icon: root.bluetooth.powered ? "󰂲" : "󰂯", tip: root.bluetooth.powered ? strings.t("turnOff") : strings.t("turnOn") }
+    if (id === "omarchy.power" && root.profile !== "") return { icon: "󰓅", tip: strings.t("nextProfile").arg(root.profileText(root.nextProfile(root.profile))) }
+    return null
+  }
+  function nextProfile(p) {
+    var order = ["power-saver", "balanced", "performance"]
+    return order[(order.indexOf(p) + 1) % order.length]
+  }
+  function runQuickAction(id) {
+    if (id === "omarchy.audio") Util.execArgv(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"])
+    else if (id === "omarchy.mv7plus" || id === "omarchy.microphone") Util.execArgv(["wpctl", "set-mute", "@DEFAULT_AUDIO_SOURCE@", "toggle"])
+    else if (id === "omarchy.bluetooth") Util.execArgv(["bluetoothctl", "power", root.bluetooth.powered ? "off" : "on"])
+    else if (id === "omarchy.power") Util.execArgv(["powerprofilesctl", "set", root.nextProfile(root.profile)])
+    root.refreshSoon()
+  }
+  // The next snapshot reads the slow parts too, so a toggle shows at once.
+  function refreshSoon() { root.ticks = 0 }
+
+  function appStatus(app) {
+    switch (app.id) {
+    case "omarchy.clock": return root.now.toLocaleTimeString(root.formatLocale, Locale.ShortFormat)
+    case "omarchy.workspaces": return root.windows.length > 0 ? strings.tn("windowsCount", root.windows.length).arg(root.fmt(root.windows.length)) : ""
+    case "omarchy.system-update": return root.updates < 0 ? "" : root.updates === 0 ? strings.t("upToDate") : strings.tn("updatesCount", root.updates).arg(root.fmt(root.updates))
+    case "omarchy.bluetooth": return !root.slowSeen ? "" : !root.bluetooth.powered ? strings.t("off") : root.bluetooth.devices.length > 0 ? root.bluetooth.devices.join(", ") : strings.t("on")
+    case "omarchy.network": return root.wifi.name !== "" ? root.wifi.name : root.wifi.wired
+    case "omarchy.audio": return root.audioText(root.volume)
+    case "omarchy.mv7plus":
+    case "omarchy.microphone": return root.audioText(root.mic)
+    case "omarchy.monitor": return root.brightness >= 0 ? root.percentText(root.brightness) : ""
+    case "omarchy.power": return root.profileText(root.profile)
+    case "io.github.clarkesp.cpu-boss": return !root.cpuBoss ? "" : !root.cpuBoss.guard ? strings.t("guardOff") : root.cpuBoss.power >= 0 ? root.fmt(root.cpuBoss.power, 1) + " W" : ""
+    case "omarchy.keyboard-layout": return strings.t("nextLayout")
+    }
+    return app.action === "none" ? strings.t("barOnly") : ""
   }
 
   function back() { root.detail = "" }
@@ -271,6 +400,8 @@ Panel {
     case "browser": return "Chromium"
     case "zed": return "Zed"
     case "desktop": return strings.t("desktop")
+    case "caches": return strings.t("cachesTitle")
+    case "packages": return strings.t("packages")
     }
     return ""
   }
@@ -283,11 +414,13 @@ Panel {
       root.ticks = 0
       // The last home-folder scan, if there is one, for the storage card.
       if (!root.storageScan) root.loadSavedStorage()
-      root.runQuickScan("docker")
+      if (!pluginLister.running) pluginLister.running = true
       root.now = new Date()
       root.sample()
     } else {
       root.detail = ""
+      root.confirmId = ""
+      root.packageFilter = ""
     }
   }
 
@@ -332,6 +465,71 @@ Panel {
     }
   }
 
+  Process {
+    id: pluginLister
+    command: ["sh", root.namesScript]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: root.shellPlugins = Model.pluginNames(String(text).split("\n"))
+    }
+  }
+
+  // Opens the drop-down straight on one view, for a hotkey:
+  //   omarchy-shell io.github.clarkesp.omarchy-everything.view show caches
+  IpcHandler {
+    target: "io.github.clarkesp.omarchy-everything.view"
+    function show(name: string): string {
+      var views = ["", "processes", "storage", "docker", "browser", "zed", "desktop", "caches", "packages"]
+      if (views.indexOf(name) < 0) return "unknown view"
+      if (!root.opened) root.open()
+      root.showDetail(name)
+      return "ok"
+    }
+  }
+
+  Process {
+    id: cacheLister
+    command: ["sh", root.cachesScript, "list"]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        var list = Model.cacheList(String(text).split("\n"))
+        if (root.clearingId !== "") {
+          var after = 0
+          for (var i = 0; i < list.length; i++) if (list[i].id === root.clearingId) after = list[i].size
+          root.cacheMessage = strings.t("freed").arg(root.bytesText(Math.max(0, root.clearingSize - after)))
+          root.clearingId = ""
+        }
+        root.cacheItems = list
+        root.cachesLoading = false
+      }
+    }
+  }
+
+  Process {
+    id: cacheClearer
+    // Measure again once it is done, to show what it freed.
+    onExited: function() { root.cachesLoading = true; cacheLister.running = true }
+  }
+
+  Timer {
+    id: confirmTimeout
+    interval: 6000
+    onTriggered: root.confirmId = ""
+  }
+
+  Process {
+    id: packageLister
+    command: ["sh", root.packagesScript]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        root.packages = Model.packageScan(Model.sections(text))
+        root.packagesLoading = false
+      }
+    }
+  }
+
   Timer {
     interval: 1000
     running: root.opened
@@ -370,6 +568,8 @@ Panel {
       id: keys
       anchors.fill: parent
       implicitHeight: panel.availableCardHeight
+      // While the package search has the keyboard, typing goes there.
+      blocked: packageSearch.activeFocus
       onMoveRequested: function(dx, dy) { flick.contentY = Model.clamp(flick.contentY + dy * Style.space(80), 0, Math.max(0, flick.contentHeight - flick.height)) }
       onActivateRequested: function(modifiers) {}
       // Esc steps back out of a detail view first, then closes.
@@ -471,6 +671,23 @@ Panel {
               anchors.verticalCenter: parent.verticalCenter
               text: strings.t("escBack")
               opacity: 0.45
+            }
+          }
+
+          // ---------- The bar's widgets ----------
+          Column {
+            visible: root.detail === "" && root.barApps.length > 0
+            width: parent.width
+            spacing: Style.space(8)
+
+            Caption { text: strings.t("barApps") }
+            Flow {
+              width: parent.width
+              spacing: Style.space(8)
+              Repeater {
+                model: root.barApps
+                AppTile { required property var modelData; app: modelData }
+              }
             }
           }
 
@@ -774,7 +991,35 @@ Panel {
                 model: root.containers
                 Pair { required property var modelData; label: modelData.name; value: modelData.status }
               }
-              Note { visible: !root.quickScanning && !root.dockerScan; text: strings.t("dockerUnavailable") }
+              Note { visible: !root.dockerScan; text: strings.t("dockerOpen") }
+            }
+
+            // Caches
+            Card {
+              icon: "󰃢"
+              title: strings.t("cachesTitle")
+              value: root.cacheItems ? root.bytesText(Model.cacheTotal(root.cacheItems)) : "—"
+              detail: "caches"
+
+              Repeater {
+                model: root.cacheItems ? root.cacheItems.slice(0, 6) : []
+                Pair { required property var modelData; label: root.cacheLabel(modelData); value: root.bytesText(modelData.size) }
+              }
+              Note { text: root.cacheItems ? strings.t("cachesOpen") : strings.t("cachesMeasure") }
+            }
+
+            // Packages
+            Card {
+              icon: "󰏗"
+              title: strings.t("packages")
+              value: root.packages ? root.countText(root.packageTotalsNow.count) : "—"
+              detail: "packages"
+
+              Repeater {
+                model: root.packages ? Model.packageGroups(root.packages, "manager", "", 1).slice(0, 6) : []
+                Pair { required property var modelData; label: modelData.key; value: strings.tn("packagesCount", modelData.count).arg(root.fmt(modelData.count)) + "  ·  " + root.bytesText(modelData.total) }
+              }
+              Note { text: root.packages ? strings.t("packagesOpen") : strings.t("packagesRead") }
             }
 
             // Services
@@ -1064,6 +1309,133 @@ Panel {
             }
           }
 
+          // ---------- Detail: caches ----------
+          Column {
+            visible: root.detail === "caches"
+            width: parent.width
+            spacing: Style.space(12)
+
+            Row {
+              spacing: Style.space(12)
+              Button {
+                text: root.cachesLoading ? strings.t("measuring") : strings.t("measureAgain")
+                iconText: "󰑐"
+                iconSpinning: root.cachesLoading
+                bordered: true
+                foreground: root.bar.foreground
+                fontFamily: root.bar.fontFamily
+                onClicked: root.loadCaches()
+              }
+              PlainLabel {
+                anchors.verticalCenter: parent.verticalCenter
+                text: root.clearingId !== "" ? strings.t("clearing")
+                  : root.cacheMessage !== "" ? root.cacheMessage
+                  : root.cacheItems ? strings.t("cachesSummary").arg(root.bytesText(Model.cacheTotal(root.cacheItems))) : strings.t("measuringExplain")
+                opacity: 0.7
+              }
+            }
+
+            DetailGrid {
+              Repeater {
+                model: root.cacheItems || []
+                CacheCard { required property var modelData; item: modelData }
+              }
+            }
+            Note { text: strings.t("cachesFooter") }
+          }
+
+          // ---------- Detail: packages ----------
+          Column {
+            visible: root.detail === "packages"
+            width: parent.width
+            spacing: Style.space(12)
+
+            Flow {
+              width: parent.width
+              spacing: Style.space(8)
+              Button {
+                text: strings.t("byManager"); bordered: true; selected: root.packageMode === "manager"
+                foreground: root.bar.foreground; fontFamily: root.bar.fontFamily
+                onClicked: root.packageMode = "manager"
+              }
+              Button {
+                text: strings.t("byPackager"); bordered: true; selected: root.packageMode === "packager"
+                foreground: root.bar.foreground; fontFamily: root.bar.fontFamily
+                onClicked: root.packageMode = "packager"
+              }
+              Button {
+                text: strings.t("byReason"); bordered: true; selected: root.packageMode === "reason"
+                foreground: root.bar.foreground; fontFamily: root.bar.fontFamily
+                onClicked: root.packageMode = "reason"
+              }
+              TextField {
+                id: packageSearch
+                width: Style.space(260)
+                placeholderText: strings.t("searchPackages")
+                foreground: root.bar.foreground
+                font.family: root.bar.fontFamily
+                font.pixelSize: Style.font.bodySmall
+                text: root.packageFilter
+                onTextChanged: if (text !== root.packageFilter) root.packageFilter = text
+                Keys.onEscapePressed: function(event) { if (text !== "") text = ""; else packageSearch.focus = false; event.accepted = true }
+              }
+              Button {
+                text: root.packagesLoading ? strings.t("reading") : strings.t("refresh")
+                iconText: "󰑐"
+                iconSpinning: root.packagesLoading
+                bordered: true
+                foreground: root.bar.foreground
+                fontFamily: root.bar.fontFamily
+                onClicked: root.loadPackages()
+              }
+              PlainLabel {
+                height: packageSearch.height
+                verticalAlignment: Text.AlignVCenter
+                visible: !!root.packages
+                text: strings.t("packagesSummary").arg(root.countText(root.packageTotalsNow.count)).arg(root.bytesText(root.packageTotalsNow.size)).arg(root.countText(root.packageTotalsNow.managers))
+                opacity: 0.7
+              }
+            }
+
+            DetailGrid {
+              Repeater {
+                model: root.packageGroupsNow
+                Section {
+                  required property var modelData
+                  title: root.groupLabel(modelData.key)
+                  value: root.bytesText(modelData.total)
+                  Caption {
+                    text: strings.tn("packagesCount", modelData.count).arg(root.fmt(modelData.count))
+                      + (root.packageMode !== "reason" && modelData.explicit < modelData.count ? "  ·  " + strings.t("askedCount").arg(root.fmt(modelData.explicit)) : "")
+                  }
+                  Repeater {
+                    model: modelData.rows
+                    Column {
+                      required property var modelData
+                      width: parent.width
+                      Pair {
+                        label: modelData.name + (modelData.version !== "" ? "  " + modelData.version : "")
+                        value: modelData.size >= 0 ? root.bytesText(modelData.size) : "—"
+                        valueColor: modelData.explicit ? root.bar.foreground : root.faint(0.6)
+                      }
+                      PlainLabel {
+                        visible: modelData.manager === "pacman" && root.packageMode !== "packager" && modelData.packager !== ""
+                        width: parent.width
+                        elide: Text.ElideRight
+                        text: strings.t("builtBy").arg(modelData.packager) + (modelData.explicit ? "" : "  ·  " + strings.t("dependency"))
+                        opacity: 0.4
+                        font.pixelSize: Style.font.caption
+                      }
+                    }
+                  }
+                  Note { visible: modelData.rows.length < modelData.count; text: strings.t("biggestShown").arg(root.fmt(modelData.rows.length)) }
+                }
+              }
+            }
+            Note { visible: !!root.packages && root.packageGroupsNow.length === 0; text: strings.t("noMatch") }
+            Note { text: strings.t("packagesFooter") }
+          }
+
           // ---------- Detail: desktop ----------
           DetailGrid {
             visible: root.detail === "desktop"
@@ -1224,6 +1596,105 @@ Panel {
         id: bodyColumn
         width: parent.width
         spacing: Style.space(6)
+      }
+    }
+  }
+
+  // One widget from the bar: a click opens its own panel, and a few offer a
+  // quick action (mute, Bluetooth, power profile) right here.
+  component AppTile: Rectangle {
+    id: tile
+    property var app: ({})
+    readonly property bool live: app.action !== "none"
+    readonly property var quick: root.quickActionFor(app.id)
+    readonly property string status: root.appStatus(app)
+
+    width: Style.space(176)
+    height: Style.space(64)
+    radius: Style.cornerRadius
+    color: root.faint(tileMouse.containsMouse && live ? 0.1 : 0.04)
+    border.width: Math.max(1, Style.space(1))
+    border.color: tileMouse.containsMouse && live ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.6) : root.faint(0.08)
+    opacity: live ? 1 : 0.6
+    Behavior on color { ColorAnimation { duration: Style.duration(120) } }
+
+    MouseArea {
+      id: tileMouse
+      anchors.fill: parent
+      hoverEnabled: true
+      enabled: tile.live
+      cursorShape: Qt.PointingHandCursor
+      onClicked: root.openBarApp(tile.app)
+    }
+
+    PlainLabel {
+      id: tileIcon
+      anchors.left: parent.left
+      anchors.leftMargin: Style.space(12)
+      anchors.verticalCenter: parent.verticalCenter
+      text: tile.app.icon || ""
+      font.pixelSize: Style.font.display
+      color: Commons.Color.accent
+    }
+    Column {
+      anchors.left: tileIcon.right
+      anchors.leftMargin: Style.space(10)
+      anchors.right: quickButton.visible ? quickButton.left : parent.right
+      anchors.rightMargin: Style.space(8)
+      anchors.verticalCenter: parent.verticalCenter
+      spacing: Style.space(2)
+      PlainLabel { width: parent.width; elide: Text.ElideRight; text: tile.app.name || ""; font.bold: true }
+      PlainLabel { width: parent.width; elide: Text.ElideRight; visible: text !== ""; text: tile.status; opacity: 0.6; font.pixelSize: Style.font.caption }
+    }
+    Button {
+      id: quickButton
+      visible: !!tile.quick
+      anchors.right: parent.right
+      anchors.rightMargin: Style.space(8)
+      anchors.verticalCenter: parent.verticalCenter
+      iconText: tile.quick ? tile.quick.icon : ""
+      tooltipText: tile.quick ? tile.quick.tip : ""
+      bordered: true
+      foreground: root.bar.foreground
+      fontFamily: root.bar.fontFamily
+      onClicked: root.runQuickAction(tile.app.id)
+    }
+  }
+
+  // One cache: its size, what it is, and Clear, which asks to be confirmed.
+  component CacheCard: Section {
+    id: cacheCard
+    property var item: ({})
+    readonly property bool armed: root.confirmId === item.id
+    readonly property bool busy: root.clearingId === item.id
+    title: root.cacheLabel(item)
+    value: root.bytesText(item.size)
+
+    Note { visible: text !== ""; text: root.cacheHint(cacheCard.item) }
+    ClickRow { visible: cacheCard.item.path !== "docker"; label: Model.tidyPath(cacheCard.item.path, root.home); value: ""; onOpen: root.openFolder(cacheCard.item.path) }
+    Row {
+      spacing: Style.space(8)
+      Button {
+        text: cacheCard.busy ? strings.t("clearing")
+          : cacheCard.armed ? strings.t("confirmClear").arg(root.bytesText(cacheCard.item.size))
+          : cacheCard.item.root ? strings.t("clearRoot") : strings.t("clear")
+        iconText: cacheCard.armed ? "󰀦" : "󰃢"
+        iconSpinning: cacheCard.busy
+        bordered: true
+        selected: cacheCard.armed
+        foreground: cacheCard.armed ? root.bar.urgent : root.bar.foreground
+        fontFamily: root.bar.fontFamily
+        enabled: cacheCard.item.size > 0 && root.clearingId === ""
+        opacity: enabled ? 1 : 0.45
+        onClicked: root.clearCache(cacheCard.item)
+      }
+      Button {
+        visible: cacheCard.armed
+        text: strings.t("cancel")
+        bordered: true
+        foreground: root.bar.foreground
+        fontFamily: root.bar.fontFamily
+        onClicked: root.cancelClear()
       }
     }
   }

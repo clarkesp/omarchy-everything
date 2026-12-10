@@ -599,3 +599,196 @@ function ago(ms, nowMs) {
   if (s < 129600) return { unit: "hours", n: Math.round(s / 3600) }
   return { unit: "days", n: Math.round(s / 86400) }
 }
+
+// ---------- Caches, packages and the bar's apps ----------
+
+// caches.sh list: id, bytes, needs root, path. Ids are checked again by
+// caches.sh before anything is cleared; here they only need to look right.
+function cacheList(lines) {
+  var out = []
+  for (var i = 0; i < (lines || []).length && out.length < 60; i++) {
+    var w = String(lines[i]).split("\t")
+    if (w.length < 4 || !/^(dir:)?[A-Za-z0-9._-]+$/.test(w[0])) continue
+    var id = w[0]
+    out.push({
+      id: id,
+      size: num(w[1], 0),
+      root: w[2] === "1",
+      path: String(w[3]).replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, 240),
+      // A folder found in ~/.cache rather than one from the fixed list.
+      other: id.indexOf("dir:") === 0,
+      name: id.indexOf("dir:") === 0 ? clean(id.slice(4)) : id
+    })
+  }
+  out.sort(function(a, b) { return b.size - a.size })
+  return out
+}
+
+function cacheTotal(list) {
+  var t = 0
+  for (var i = 0; i < (list || []).length; i++) t += list[i].size
+  return t
+}
+
+// "Jan Steffens (heftig) <heftig@archlinux.org>" -> "Jan Steffens (heftig)"
+function packagerName(p) {
+  var s = clean(String(p || "").replace(/<[^>]*>/g, ""))
+  return s === "" || s === "Unknown Packager" ? "" : s
+}
+
+var managerOrder = ["pacman", "mise", "npm", "bun", "uv", "go", "cargo", "composer", "gem", "flatpak", "snap"]
+
+// packages.sh output -> one flat list of packages.
+function packageScan(s) {
+  if (!s) return []
+  var out = []
+  for (var m = 0; m < managerOrder.length; m++) {
+    var manager = managerOrder[m]
+    var rows = s[manager] || []
+    for (var i = 0; i < rows.length && out.length < 6000; i++) {
+      var w = String(rows[i]).split("\t")
+      if (w.length < 6 || clean(w[0]) === "") continue
+      out.push({
+        name: clean(w[0]),
+        version: clean(w[1]),
+        size: num(w[2], -1),
+        explicit: w[3] !== "dependency",
+        packager: packagerName(w[4]),
+        manager: manager,
+        origin: clean(w[5])
+      })
+    }
+  }
+  return out
+}
+
+// The heading a package files under for each way of grouping.
+//   manager:  pacman splits by repository (core, extra, AUR); others by tool
+//   packager: who built it; packages from other managers go under the manager
+//   reason:   asked for, or pulled in as a dependency
+function groupKey(p, mode) {
+  if (mode === "packager") return p.packager !== "" ? p.packager : (p.manager === "pacman" ? "Unknown packager" : p.origin)
+  if (mode === "reason") return p.explicit ? "explicit" : "dependency"
+  return p.manager === "pacman" ? "pacman · " + p.origin : p.origin
+}
+
+// Grouped, biggest group first, biggest package first. filter matches the
+// name, packager or origin; limit caps the rows shown per group (the count
+// and total still cover the whole group).
+function packageGroups(packages, mode, filter, limit) {
+  var f = String(filter || "").toLowerCase().trim()
+  var groups = {}
+  var order = []
+  for (var i = 0; i < (packages || []).length; i++) {
+    var p = packages[i]
+    if (f !== "" && (p.name + " " + p.packager + " " + p.origin).toLowerCase().indexOf(f) < 0) continue
+    var key = groupKey(p, mode)
+    if (!groups[key]) { groups[key] = { key: key, count: 0, total: 0, explicit: 0, rows: [] }; order.push(key) }
+    var g = groups[key]
+    g.count++
+    if (p.size > 0) g.total += p.size
+    if (p.explicit) g.explicit++
+    g.rows.push(p)
+  }
+  var list = order.map(function(k) { return groups[k] })
+  list.sort(function(a, b) { return b.total - a.total || b.count - a.count })
+  for (var j = 0; j < list.length; j++) {
+    list[j].rows.sort(function(a, b) { return b.size - a.size || a.name.localeCompare(b.name) })
+    list[j].rows = list[j].rows.slice(0, limit || 30)
+  }
+  return list.slice(0, 40)
+}
+
+function packageTotals(packages) {
+  var t = { count: 0, size: 0, managers: 0 }
+  var seen = {}
+  for (var i = 0; i < (packages || []).length; i++) {
+    t.count++
+    if (packages[i].size > 0) t.size += packages[i].size
+    if (!seen[packages[i].manager]) { seen[packages[i].manager] = true; t.managers++ }
+  }
+  return t
+}
+
+// What a click on a bar widget's tile does. Most widgets have a panel the
+// shell can summon; these few act straight from the bar instead.
+var barActions = {
+  "omarchy.system-update": "update",
+  "omarchy.keyboard-layout": "keyboard",
+  "omarchy.workspaces": "desktop",
+  "omarchy.tray": "none",
+  "omarchy.indicators": "none",
+  "omarchy.spacer": "skip",
+  "omarchy.active-window": "none"
+}
+
+var barIcons = {
+  "omarchy.menu": "\u{F08C7}",
+  "omarchy.workspaces": "\u{F056E}",
+  "omarchy.clock": "\u{F0150}",
+  "omarchy.indicators": "\u{F009C}",
+  "omarchy.elsewhen": "\u{F01E7}",
+  "omarchy.weather": "\u{F0595}",
+  "omarchy.system-update": "\u{F06B0}",
+  "omarchy.tray": "\u{F1294}",
+  "omarchy.keyboard-layout": "\u{F030C}",
+  "omarchy.agents": "\u{F06A9}",
+  "omarchy.bluetooth": "\u{F00AF}",
+  "omarchy.network": "\u{F05A9}",
+  "omarchy.mv7plus": "\u{F036C}",
+  "omarchy.microphone": "\u{F036C}",
+  "omarchy.audio": "\u{F057E}",
+  "omarchy.monitor": "\u{F0379}",
+  "omarchy.power": "\u{F0425}",
+  "omarchy.battery": "\u{F0079}",
+  "omarchy.camera": "\u{F0100}",
+  "omarchy.dropbox": "\u{F01E3}",
+  "omarchy.media": "\u{F075A}",
+  "omarchy.tailscale": "\u{F0582}",
+  "io.github.clarkesp.cpu-boss": "\u{F0EE0}",
+  "superwhisper.panel": "\u{F036C}"
+}
+
+var sectionOrder = ["left", "centerBegin", "center", "centerEnd", "right", "tray"]
+
+// Every widget on the bar, in bar order, read from the bar's own layout so
+// a widget added later shows up without changing this plugin. plugins is
+// `omarchy-shell shell listPlugins` (for names); selfId is left out.
+function barApps(layout, plugins, selfId) {
+  var names = {}
+  for (var i = 0; i < (plugins || []).length; i++) {
+    var p = plugins[i]
+    if (p && typeof p.id === "string") names[p.id] = clean(p.name || p.id)
+  }
+  var out = []
+  var seen = {}
+  var sections = sectionOrder.slice()
+  for (var k in (layout || {})) if (sections.indexOf(k) < 0) sections.push(k)
+  for (var s = 0; s < sections.length; s++) {
+    var entries = (layout || {})[sections[s]]
+    if (!Array.isArray(entries)) continue
+    for (var e = 0; e < entries.length && out.length < 60; e++) {
+      var id = entries[e] && typeof entries[e].id === "string" ? entries[e].id : ""
+      if (id === "" || id === selfId || seen[id] || !/^[A-Za-z0-9._-]+$/.test(id)) continue
+      var action = barActions[id] || "summon"
+      if (action === "skip") continue
+      seen[id] = true
+      out.push({ id: id, name: names[id] || clean(id.split(".").pop()), section: sections[s], icon: barIcons[id] || "\u{F0431}", action: action })
+    }
+  }
+  return out
+}
+
+// names.sh rows: id, display name -> the list barApps reads names from.
+function pluginNames(lines) {
+  var out = []
+  for (var i = 0; i < (lines || []).length && out.length < 300; i++) {
+    var w = String(lines[i]).split("\t")
+    if (w.length >= 2 && w[0] !== "") out.push({ id: clean(w[0]), name: clean(w[1]) })
+  }
+  return out
+}
+
+function parseJson(text, fallback) {
+  try { var v = JSON.parse(String(text || "")); return v === null || v === undefined ? fallback : v } catch (e) { return fallback }
+}

@@ -187,5 +187,62 @@ test("docker, browser and zed scans", () => {
   assert.equal(M.zedScan(M.sections("@recent\nwhen\t" + long), "/home/u").recent[0].path, long)
 })
 
+test("cache list: sorted, odd ids dropped, other folders marked", () => {
+  const list = M.cacheList(["npm\t100\t0\t/home/u/.npm/_cacache", "bun\t900\t0\t/home/u/.bun", "pacman\t50\t1\t/var/cache/pacman/pkg",
+    "dir:electron\t70\t0\t/home/u/.cache/electron", "../etc\t5\t0\t/etc", "dir:a/b\t5\t0\tx", "short"])
+  same(list.map(c => c.id), ["bun", "npm", "dir:electron", "pacman"])
+  assert.equal(list[3].root, true)
+  assert.equal(list[2].other, true)
+  assert.equal(list[2].name, "electron")
+  assert.equal(M.cacheTotal(list), 1120)
+})
+
+test("packages: managers, reasons, packagers and grouping", () => {
+  const s = M.sections([
+    "@pacman",
+    "linux\t6.1-1\t150000000\texplicit\tJan Steffens (heftig) <heftig@archlinux.org>\tcore",
+    "glibc\t2.4-1\t50000000\tdependency\tSomeone <x@y>\tcore",
+    "webstorm\t2026.1\t3000000000\texplicit\tUnknown Packager\taur",
+    "@mise",
+    "node\t26.1\t800000000\texplicit\t\tmise",
+    "@npm",
+    "npm\t11.0\t17000000\texplicit\t\tnpm -g",
+    "bad-row-without-fields"
+  ].join("\n"))
+  const pk = M.packageScan(s)
+  assert.equal(pk.length, 5)
+  assert.equal(pk[0].packager, "Jan Steffens (heftig)")
+  assert.equal(pk[2].packager, "")
+  assert.equal(pk[1].explicit, false)
+  const byManager = M.packageGroups(pk, "manager", "", 25)
+  same(byManager.map(g => g.key), ["pacman · aur", "mise", "pacman · core", "npm -g"])
+  assert.equal(byManager[2].count, 2)
+  assert.equal(byManager[2].explicit, 1)
+  same(byManager[2].rows.map(r => r.name), ["linux", "glibc"])
+  same(M.packageGroups(pk, "reason", "", 25).map(g => g.key), ["explicit", "dependency"])
+  assert.ok(M.packageGroups(pk, "packager", "", 25).some(g => g.key === "Unknown packager"))
+  same(M.packageGroups(pk, "manager", "heftig", 25).map(g => g.key), ["pacman · core"])
+  assert.equal(M.packageGroups(pk, "manager", "", 1)[2].rows.length, 1)
+  same(M.packageTotals(pk), { count: 5, size: 4017000000, managers: 3 })
+})
+
+test("bar apps: bar order, names, actions, self and spacers left out", () => {
+  const layout = {
+    right: [{ id: "omarchy.audio" }, { id: "me.self" }, { id: "omarchy.spacer" }, { id: "x.unknown-widget" }],
+    left: [{ id: "omarchy.menu" }, { id: "omarchy.workspaces" }],
+    tray: [{ id: "superwhisper.panel" }],
+    bogus: "not a list",
+    center: [{ id: "bad id; rm -rf" }, { id: "omarchy.menu" }]
+  }
+  const names = M.pluginNames(["omarchy.audio\tAudio", "omarchy.menu\tOmarchy menu", "superwhisper.panel\tSuperwhisper", ""])
+  const apps = M.barApps(layout, names, "me.self")
+  same(apps.map(a => a.id), ["omarchy.menu", "omarchy.workspaces", "omarchy.audio", "x.unknown-widget", "superwhisper.panel"])
+  assert.equal(apps[0].name, "Omarchy menu")
+  assert.equal(apps[3].name, "unknown-widget")
+  assert.equal(apps[1].action, "desktop")
+  assert.equal(apps[2].action, "summon")
+  same(M.barApps(null, [], "x"), [])
+})
+
 if (failures) { console.log(`\n${failures} failed`); process.exit(1) }
 console.log("\nall passed")

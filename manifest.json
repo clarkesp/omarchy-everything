@@ -2,10 +2,10 @@
   "schemaVersion": 1,
   "id": "io.github.clarkesp.omarchy-everything",
   "name": "Omarchy Everything",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "author": "clarkesp",
   "license": "MIT",
-  "description": "Every vital in one screen-sized drop-down: CPU, memory, temperatures, power, network, storage, processes and services.",
+  "description": "Your whole machine in one screen-sized drop-down: vitals, processes, storage, every widget on your bar, caches you can clear, and every installed package.",
   "kinds": [
     "bar-widget"
   ],
@@ -14,7 +14,7 @@
   },
   "barWidget": {
     "displayName": "Omarchy Everything",
-    "description": "A screen-sized drop-down with every system vital.",
+    "description": "A screen-sized drop-down with every system vital, your bar's widgets, caches and packages.",
     "category": "System",
     "allowMultiple": false,
     "defaultSection": "right"
