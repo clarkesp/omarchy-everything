@@ -48,7 +48,7 @@ English and Portuguese, following the language you pick in Omarchy.
 ## Install
 
 ```sh
-omarchy plugin add https://github.com/clarkesp/omarchy-everthing.git --enable
+omarchy plugin add https://github.com/clarkesp/omarchy-everything.git --enable
 ```
 
 The icon appears on the right of the bar. Click it, or open a view straight

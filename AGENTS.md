@@ -5,7 +5,7 @@ icon that opens a screen-sized drop-down with the machine's vitals, the bar's
 widgets, caches and packages.
 
 - Repo: `~/Desktop/omarchy/omarchy-everything`, public at
-  https://github.com/clarkesp/omarchy-everthing (listed in Omarchy's plugin
+  https://github.com/clarkesp/omarchy-everything (listed in Omarchy's plugin
   directory from there). Siblings: `../omarchy-cpu-boss-app` and
   `../omarchy-cpu-boss-plugin`.
 - Installed for development as a symlink:
