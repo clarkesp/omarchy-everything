@@ -337,3 +337,265 @@ function uptimeParts(seconds) {
 function clamp(v, lo, hi) {
   return Math.max(lo, Math.min(hi, v))
 }
+
+// ---------- Added for the detail views ----------
+
+// "bytes<TAB>path" rows (du, find), newest scan first. Paths under home
+// show as ~/...
+function tidyPath(path, home) {
+  var p = String(path || "").replace(/[\u0000-\u001f\u007f]/g, " ")
+  if (home && (p === home || p.indexOf(home + "/") === 0)) p = "~" + p.slice(home.length)
+  return p.slice(0, 240)
+}
+
+function sizeRows(lines, home, limit) {
+  var out = []
+  for (var i = 0; i < (lines || []).length; i++) {
+    var tab = String(lines[i]).indexOf("\t")
+    if (tab < 0) continue
+    var size = num(String(lines[i]).slice(0, tab), -1)
+    var path = String(lines[i]).slice(tab + 1)
+    if (size < 0 || path === "") continue
+    out.push({ size: size, path: path, label: tidyPath(path, home) })
+  }
+  out.sort(function(a, b) { return b.size - a.size })
+  return out.slice(0, limit || 30)
+}
+
+function depthUnder(path, home) {
+  if (path === home) return 0
+  return String(path).slice(home.length).split("/").length - 1
+}
+
+// The storage scan: home folder top level, the biggest folders one level
+// inside, big files, every node_modules and developer caches.
+function storageScan(s, home) {
+  if (!s || s.scanned === undefined) return null
+  var folders = sizeRows(s.folders, home, 200)
+  var total = 0
+  var top = [], inner = []
+  for (var i = 0; i < folders.length; i++) {
+    var d = depthUnder(folders[i].path, home)
+    if (d === 0) total = folders[i].size
+    else if (d === 1) top.push(folders[i])
+    else if (d === 2) inner.push(folders[i])
+  }
+  var node = sizeRows(s.node, home, 500)
+  var nodeTotal = 0
+  for (var j = 0; j < node.length; j++) nodeTotal += node[j].size
+  // node_modules found but too many to size are still counted.
+  return {
+    scanned: num((s.scanned || [])[0], 0) * 1000,
+    total: total,
+    top: top.slice(0, 15),
+    inner: inner.slice(0, 20),
+    files: sizeRows(s.files, home, 25),
+    node: node.slice(0, 40),
+    nodeCount: node.length,
+    nodeTotal: nodeTotal,
+    caches: sizeRows(s.caches, home, 20)
+  }
+}
+
+// Tab-separated rows into objects. Fields named "path" or "paths" keep up
+// to 400 characters, so a long path still opens the right folder.
+function tabRows(lines, fields, limit) {
+  var out = []
+  for (var i = 0; i < (lines || []).length && out.length < (limit || 40); i++) {
+    var w = String(lines[i]).split("\t")
+    if (w.length < fields.length) continue
+    var row = {}
+    for (var k = 0; k < fields.length; k++) {
+      var long = fields[k] === "path" || fields[k] === "paths"
+      row[fields[k]] = long ? String(w[k]).replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 400) : clean(w[k])
+    }
+    out.push(row)
+  }
+  return out
+}
+
+function dockerScan(s) {
+  if (!s || s.missing !== undefined) return null
+  return {
+    usage: tabRows(s.df, ["type", "total", "active", "size", "reclaimable"], 8),
+    containers: tabRows(s.containers, ["name", "image", "state", "status"]),
+    images: tabRows(s.images, ["name", "size", "created"]),
+    volumes: tabRows(s.volumes, ["name", "driver"])
+  }
+}
+
+function browserScan(s) {
+  if (!s || s.missing !== undefined) return null
+  var profiles = tabRows(s.profiles, ["dir", "name", "size", "cookies", "sites", "history", "extensions"], 40).map(function(p) {
+    return { dir: p.dir, name: p.name || p.dir, size: num(p.size), cookies: num(p.cookies, -1), sites: num(p.sites, -1), history: num(p.history, -1), extensions: num(p.extensions, -1) }
+  })
+  profiles.sort(function(a, b) { return b.size - a.size })
+  var total = 0
+  for (var i = 0; i < profiles.length; i++) total += profiles[i].size
+  return {
+    cache: num((s.cache || [])[0], 0),
+    profiles: profiles,
+    profilesTotal: total,
+    cookieSites: tabRows(s.cookiesites, ["site", "count"], 25).map(function(c) { return { site: c.site, count: num(c.count) } })
+  }
+}
+
+function zedScan(s, home) {
+  if (!s || s.missing !== undefined) return null
+  return {
+    data: sizeRows(s.data, home, 20),
+    recent: tabRows(s.recent, ["when", "paths"], 20).map(function(r) {
+      var first = String(r.paths).split(" + ")[0]
+      return { when: r.when, path: first, label: String(r.paths).split(" + ").map(function(x) { return tidyPath(x, home) }).join(" + ") }
+    })
+  }
+}
+
+// /proc/[pid]/stat lines: "pid (name) state ppid ... utime stime ... rss".
+// The name can hold spaces and brackets, so the fields count from the last
+// ")". Returns pid -> { pid, ppid, name, ticks, rssPages }.
+function procStats(lines) {
+  var out = {}
+  var n = 0
+  for (var i = 0; i < (lines || []).length && n < 4000; i++) {
+    var line = String(lines[i])
+    var open = line.indexOf("(")
+    var close = line.lastIndexOf(")")
+    if (open < 0 || close < open) continue
+    var f = line.slice(close + 2).split(" ")
+    var pid = num(line.slice(0, open))
+    if (!(pid > 0) || f.length < 22) continue
+    out[pid] = { pid: pid, ppid: num(f[1]), name: clean(line.slice(open + 1, close)), ticks: num(f[11]) + num(f[12]), rssPages: num(f[21]) }
+    n++
+  }
+  return out
+}
+
+// grep -H output: "/proc/123/smaps_rollup:Pss:   4567 kB" -> pid -> bytes.
+function pssMap(lines) {
+  var out = {}
+  for (var i = 0; i < (lines || []).length; i++) {
+    var m = /^\/proc\/(\d+)\/smaps_rollup:Pss:\s+(\d+)/.exec(String(lines[i]))
+    if (m) out[m[1]] = num(m[2]) * 1024
+  }
+  return out
+}
+
+// One row per process with its CPU use since the previous snapshot (percent
+// of one core, as top shows it) and its memory: the fair share when known,
+// else resident size. selfPid and its children (the collector) are left out.
+function processTable(prev, cur, seconds, pss, selfPid, ticksPerSecond, pageSize) {
+  var hz = ticksPerSecond || 100
+  var page = pageSize || 4096
+  var out = []
+  for (var key in cur) {
+    var p = cur[key]
+    if (p.pid === selfPid || p.ppid === selfPid) continue
+    var before = prev ? prev[key] : null
+    var cpu = before && seconds > 0 ? Math.max(0, (p.ticks - before.ticks) * 100 / (hz * seconds)) : 0
+    var mem = pss && pss[key] !== undefined ? pss[key] : p.rssPages * page
+    out.push({ pid: p.pid, ppid: p.ppid, name: p.name, cpu: cpu, rss: mem })
+  }
+  return out
+}
+
+function topBy(table, key, limit) {
+  return table.slice().sort(function(a, b) { return b[key] - a[key] }).slice(0, limit || 10)
+}
+
+// Processes grouped by name: chromium's 40 processes become one row.
+function groupedByName(table, limit) {
+  var byName = {}
+  for (var i = 0; i < table.length; i++) {
+    var p = table[i]
+    var g = byName[p.name] || (byName[p.name] = { name: p.name, count: 0, rss: 0, cpu: 0 })
+    g.count++; g.rss += p.rss; g.cpu += p.cpu
+  }
+  var list = []
+  for (var n in byName) list.push(byName[n])
+  list.sort(function(a, b) { return b.rss - a.rss })
+  return list.slice(0, limit || 20)
+}
+
+// An app and everything it started (Zed's language servers, Chromium's
+// renderers). Roots are processes whose name matches; children follow.
+function appTree(table, pattern) {
+  var children = {}
+  for (var i = 0; i < table.length; i++) (children[table[i].ppid] = children[table[i].ppid] || []).push(table[i])
+  var seen = {}
+  var members = []
+  function add(p, depth) {
+    if (seen[p.pid] || members.length > 300) return
+    seen[p.pid] = true
+    members.push({ pid: p.pid, name: p.name, rss: p.rss, cpu: p.cpu, depth: depth })
+    var kids = children[p.pid] || []
+    for (var k = 0; k < kids.length; k++) add(kids[k], depth + 1)
+  }
+  for (var j = 0; j < table.length; j++) {
+    var p = table[j]
+    if (pattern.test(p.name) && !(seen[p.ppid])) {
+      var parent = null
+      for (var m = 0; m < table.length; m++) if (table[m].pid === p.ppid) { parent = table[m]; break }
+      if (!parent || !pattern.test(parent.name)) add(p, 0)
+    }
+  }
+  var rss = 0, cpu = 0
+  for (var x = 0; x < members.length; x++) { rss += members[x].rss; cpu += members[x].cpu }
+  return { running: members.length > 0, count: members.length, rss: rss, cpu: cpu, members: members }
+}
+
+// hyprctl clients as TSV: workspace id, workspace name, class, title.
+function windows(lines) {
+  return tabRows(lines, ["workspaceId", "workspace", "app", "title"], 60).map(function(w) {
+    return { workspaceId: num(w.workspaceId), workspace: w.workspace, app: w.app, title: w.title }
+  }).sort(function(a, b) { return a.workspaceId - b.workspaceId || a.app.localeCompare(b.app) })
+}
+
+// wpctl: "Volume: 0.63 [MUTED]"
+function volume(lines) {
+  var line = (lines || []).join(" ")
+  var m = /Volume:\s*([\d.]+)/.exec(line)
+  return { percent: m ? Math.round(num(m[1]) * 100) : -1, muted: /MUTED/.test(line) }
+}
+
+// brightnessctl -m: "intel_backlight,backlight,500,52%,960"
+function brightness(lines) {
+  var w = String((lines || [""])[0] || "").split(",")
+  return w.length >= 4 ? num(String(w[3]).replace("%", ""), -1) : -1
+}
+
+// nmcli active connections NAME:TYPE:DEVICE, plus link quality out of 70.
+function wifi(s) {
+  var out = { name: "", device: "", signal: -1, wired: "" }
+  var rows = s.connections || []
+  for (var i = 0; i < rows.length; i++) {
+    // nmcli -t escapes ":" inside names as "\:".
+    var parts = String(rows[i]).replace(/\\:/g, "\u0001").split(":").map(function(x) { return x.replace(/\u0001/g, ":") })
+    if (parts.length < 3) continue
+    if (/wireless/.test(parts[1]) && out.name === "") { out.name = clean(parts[0]); out.device = clean(parts[2]) }
+    if (/ethernet/.test(parts[1]) && out.wired === "") out.wired = clean(parts[0])
+  }
+  var q = (s.wireless || [])
+  for (var j = 0; j < q.length; j++) {
+    var w = words(q[j])
+    if (w[0] === out.device + ":") out.signal = clamp(Math.round(num(w[2]) * 100 / 70), 0, 100)
+  }
+  return out
+}
+
+function bluetooth(s) {
+  var powered = /Powered:\s*yes/.test((s.btpower || []).join(" "))
+  var devices = (s.bluetooth || []).map(function(l) {
+    var m = /^Device\s+\S+\s+(.*)$/.exec(String(l))
+    return m ? clean(m[1]) : ""
+  }).filter(function(n) { return n !== "" }).slice(0, 8)
+  return { powered: powered, devices: devices }
+}
+
+function ago(ms, nowMs) {
+  var s = Math.max(0, Math.round((nowMs - ms) / 1000))
+  if (s < 90) return { unit: "seconds", n: s }
+  if (s < 5400) return { unit: "minutes", n: Math.round(s / 60) }
+  if (s < 129600) return { unit: "hours", n: Math.round(s / 3600) }
+  return { unit: "days", n: Math.round(s / 86400) }
+}

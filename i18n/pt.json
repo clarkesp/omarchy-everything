@@ -33,8 +33,6 @@
   "storage": "Armazenamento",
   "readWrite": "leitura %1 · escrita %2",
   "processes": "Processos",
-  "byCpu": "MAIS OCUPADOS",
-  "byMemory": "MAIS MEMÓRIA",
   "services": "Serviços",
   "allRunning": "Todos a correr",
   "failed": "falhou",
@@ -42,8 +40,5 @@
     "one": "%1 falhou",
     "other": "%1 falharam"
   },
-  "containers": "CONTENTORES",
-  "noContainers": "Nenhum contentor a correr",
-  "footer": "Atualizado a cada segundo enquanto aberto · nada é lido quando fechado · Esc fecha",
   "used": "Usada"
 }

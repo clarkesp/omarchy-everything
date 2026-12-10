@@ -36,8 +36,8 @@ const snap = (stat, net, disk) => [
   "/dev/mapper/root 500000000000 120000000000 380000000000 26% /home",
   "/dev/nvme0n1p1 2000000000 250000000 1750000000 13% /boot",
   "@ip", "wlp2s0\tinet\t192.168.1.20/24", "docker0\tinet\t172.17.0.1/16", "wlp2s0\tinet6\tfe80::1/64",
-  "@pscpu", "   4315 16.0  2.1 711580 chromium", "  47311 10.9  4.8 1578496 zed-editor",
-  "@psmem", "  47311 10.9  4.8 1578496 zed-editor",
+  "@self", "999",
+  "@procs", "4315 (chromium) S 1 0 0 0 0 0 0 0 0 0 100 50 0 0 0 0 1 0 0 0 1000", "47311 (zed-editor) S 1 0 0 0 0 0 0 0 0 0 10 5 0 0 0 0 1 0 0 0 4000",
 ].join("\n")
 
 const a = M.sections(snap(
@@ -103,16 +103,18 @@ test("profile, CPU Boss, frequency, GPU, fans, processes, load, uptime", () => {
   same(M.frequency(a.freq), { average: 2100, max: 3000 })
   assert.equal(M.gpus(a.gpu)[0].mhz, 300)
   assert.equal(M.fans(a.fan)[0].rpm, 1450)
-  assert.equal(M.processes(a.pscpu)[1].name, "zed-editor")
+  assert.equal(M.topBy(M.processTable(null, M.procStats(a.procs), 0, {}, 999), "rss", 1)[0].name, "zed-editor")
   same(M.loadAverage(a.load), [0.52, 0.4, 0.3])
   same(M.uptimeParts(M.uptimeSeconds(a.uptime)), { days: 1, hours: 2, minutes: 3 })
 })
 
 test("untrusted text is cut short and stripped of control characters", () => {
-  const p = M.processes(["1 0 0 0 " + "<img src=x>\u0007" + "a".repeat(200)])
+  const p = Object.values(M.procStats(["1 (<img src=x>\u0007" + "a".repeat(200) + ") S 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 0"]))
   assert.ok(p[0].name.length <= M.maxLabel)
   assert.ok(!/\u0007/.test(p[0].name))
-  assert.equal(M.processes(Array(50).fill("1 1 1 1 x")).length, 10)
+  const many = Array.from({ length: 50 }, (_, i) => `${i + 1} (x) S 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 0`)
+  assert.equal(M.topBy(M.processTable(null, M.procStats(many), 0, {}, -1), "cpu", 10).length, 10)
+  assert.ok(M.tidyPath("/home/u/a\nb", "/home/u") === "~/a b")
 })
 
 test("helpers: bytes, history window", () => {
@@ -121,6 +123,68 @@ test("helpers: bytes, history window", () => {
   for (let i = 0; i < 100; i++) h = M.pushHistory(h, i)
   assert.equal(h.length, M.historyLength)
   assert.equal(h[h.length - 1], 99)
+})
+
+test("storage scan: home total, levels, node_modules count and total", () => {
+  const home = "/home/u"
+  const r = M.storageScan(M.sections([
+    "@scanned", "1700000000",
+    "@folders", "1000\t/home/u", "600\t/home/u/Desktop", "500\t/home/u/Desktop/app", "300\t/home/u/.cache",
+    "@files", "250\t/home/u/big.iso",
+    "@node", "100\t/home/u/Desktop/app/node_modules", "50\t/home/u/Desktop/b/node_modules",
+    "@caches", "300\t/home/u/.cache",
+  ].join("\n")), home)
+  assert.equal(r.total, 1000)
+  same(r.top.map(x => x.label), ["~/Desktop", "~/.cache"])
+  same(r.inner.map(x => x.label), ["~/Desktop/app"])
+  assert.equal(r.nodeCount, 2)
+  assert.equal(r.nodeTotal, 150)
+  assert.equal(r.scanned, 1700000000000)
+  assert.equal(M.storageScan(M.sections(""), home), null)
+})
+
+test("process table: live CPU, fair-share memory, collector left out, names with spaces", () => {
+  const stat = (pid, ppid, name, ticks, pages) => `${pid} (${name}) S ${ppid} 0 0 0 0 0 0 0 0 0 ${ticks} 0 0 0 0 0 1 0 0 0 ${pages}`
+  const before = M.procStats([stat(10, 1, "zed-editor", 100, 10), stat(11, 10, "node", 0, 10), stat(12, 11, "Web Content (x)", 0, 1), stat(50, 1, "sh", 0, 1), stat(51, 50, "cat", 0, 1)])
+  const after = M.procStats([stat(10, 1, "zed-editor", 150, 10), stat(11, 10, "node", 200, 10), stat(12, 11, "Web Content (x)", 0, 1), stat(50, 1, "sh", 0, 1), stat(51, 50, "cat", 0, 1)])
+  assert.equal(after[12].name, "Web Content (x)")
+  const t = M.processTable(before, after, 2, M.pssMap(["/proc/11/smaps_rollup:Pss:      2000 kB"]), 50)
+  same(t.map(p => p.pid).sort((a, b) => a - b), [10, 11, 12])
+  assert.equal(t.find(p => p.pid === 10).cpu, 25)       // 50 ticks over 2 s
+  assert.equal(t.find(p => p.pid === 11).cpu, 100)
+  assert.equal(t.find(p => p.pid === 11).rss, 2000 * 1024) // PSS wins
+  assert.equal(t.find(p => p.pid === 10).rss, 10 * 4096)   // else RSS
+  const z = M.appTree(t, /^zed/)
+  assert.equal(z.count, 3)
+  same(z.members.map(m => m.depth), [0, 1, 2])
+  assert.equal(M.appTree(t, /^nothing$/).running, false)
+  assert.equal(M.groupedByName(t).length, 3)
+})
+
+test("desktop: volume, wifi with escaped colon, bluetooth, windows", () => {
+  same(M.volume(["Volume: 0.63 [MUTED]"]), { percent: 63, muted: true })
+  const w = M.wifi({ connections: ["Cafe\\: Guest:802-11-wireless:wlp2s0", "lo:loopback:lo"], wireless: ["wlp2s0: 0000   70.  -35.  -256"] })
+  assert.equal(w.name, "Cafe: Guest")
+  assert.equal(w.signal, 100)
+  same(M.bluetooth({ btpower: ["\tPowered: yes"], bluetooth: ["Device AA:BB Headphones"] }), { powered: true, devices: ["Headphones"] })
+  assert.equal(M.windows(["2\t2\tzed\tx", "1\t1\tchromium\ty"])[0].app, "chromium")
+  assert.equal(M.brightness(["intel_backlight,backlight,500,52%,960"]), 52)
+})
+
+test("docker, browser and zed scans", () => {
+  const d = M.dockerScan(M.sections("@df\nImages\t13\t2\t7.9GB\t7.3GB (92%)\n@containers\nweb\tnginx\texited\tExited (0) 2 days ago\n@images\n@volumes"))
+  assert.equal(d.usage[0].reclaimable, "7.3GB (92%)")
+  assert.equal(d.containers[0].state, "exited")
+  assert.equal(M.dockerScan(M.sections("@missing")), null)
+  const b = M.browserScan(M.sections("@cache\n300\n@profiles\nDefault\tWork\t2000\t10\t3\t50\t2\nProfile 1\t\t100\t1\t1\t1\t0\n@cookiesites\nexample.com\t7"))
+  assert.equal(b.profilesTotal, 2100)
+  assert.equal(b.profiles[1].name, "Profile 1")
+  assert.equal(b.cookieSites[0].count, 7)
+  const z = M.zedScan(M.sections("@data\n10\t/home/u/.local/share/zed/node\n@recent\n2026-12-10 11:48:52\t/home/u/a + /home/u/b"), "/home/u")
+  assert.equal(z.recent[0].path, "/home/u/a")
+  assert.equal(z.recent[0].label, "~/a + ~/b")
+  const long = "/home/u/" + "x".repeat(100)
+  assert.equal(M.zedScan(M.sections("@recent\nwhen\t" + long), "/home/u").recent[0].path, long)
 })
 
 if (failures) { console.log(`\n${failures} failed`); process.exit(1) }
