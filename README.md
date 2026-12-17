@@ -1,4 +1,13 @@
-# Omarchy Everything
+<p align="center">
+  <a href="https://grmlin.org"><img src="docs/grmlin-logo.png" width="140" alt="Grmlin, free and open-source starter kits and tools" /></a>
+</p>
+
+<h1 align="center">Omarchy Everything</h1>
+
+<p align="center">
+  A system monitor, cache cleaner and package viewer for the Omarchy bar.<br />
+  Free and open source (MIT), from <a href="https://grmlin.org">Grmlin</a>.
+</p>
 
 ![Omarchy Everything open over the desktop](preview.png)
 
@@ -11,6 +20,17 @@ your disk, and every package you have installed.
 It reads nothing while it is closed. While it is open it takes a read-only
 snapshot once a second, and it runs the slower scans only when you click
 their card.
+
+## Overview
+
+| | |
+|---|---|
+| **What it does** | Shows the whole machine in one drop-down, and clears developer caches when you ask |
+| **Who it is for** | Omarchy users who want a system monitor without leaving the desktop |
+| **Needs** | Omarchy 4.6 or later. It installs nothing else |
+| **Built with** | QML for the Omarchy shell (Quickshell), and shell scripts |
+| **Price** | Free. No account, no tracking, no paid version |
+| **License** | MIT |
 
 ## What's in it
 
@@ -130,7 +150,36 @@ The shell scripts (`collect.sh`, `scan.sh`, `caches.sh`, `packages.sh`,
 `names.sh`) print plain text sections that `Model.js` parses. See
 [AGENTS.md](AGENTS.md) for how the pieces fit together.
 
+## More from Grmlin
+
+This tool is made by the person behind [Grmlin](https://grmlin.org): free, open-source
+starter kits for people building software on their own. Everything is MIT
+licensed, with no paid tier.
+
+- **[SaaS starter kit](https://grmlin.org)**: a free, open-source SaaS
+  boilerplate on React Router, Bun and Tailwind CSS, with auth, billing
+  (Stripe, Paddle or Polar), teams and a back office, for a one-person SaaS.
+- **[React Native starter kits](https://grmlin.org/react-native-starter-kits)**:
+  free Expo app templates for e-commerce, food delivery, fitness, banking,
+  travel, meditation, learning and AI chat.
+- **UI kits**: [Grmlin UI](https://ui.grmlin.org), React components on Base UI
+  and Tailwind CSS in the style of shadcn/ui, and
+  [Grmlin React Native](https://react-native.grmlin.org), components for Expo
+  and NativeWind.
+
+All the code: [grmlinjs/grmlin-kit-live-n-public](https://github.com/grmlinjs/grmlin-kit-live-n-public).
+
+Other free Omarchy tools:
+
+- [CPU Boss](https://github.com/clarkesp/omarchy-cpu-boss-app): keeps the CPU from hitting 100 °C, with a temperature guard
+- [CPU Boss bar widget](https://github.com/clarkesp/omarchy-cpu-boss-plugin): the CPU temperature and power profiles in the Omarchy bar
+- [Files Double Doc](https://github.com/clarkesp/omarchy-double-doc): two Files windows side by side
+
 ## License
 
-MIT. See [LICENSE](LICENSE). The screenshots are the author's own desktop,
-with the host name, network name, address and window titles replaced.
+The code is [MIT](LICENSE): free to use, change, share and sell.
+The Grmlin name, logo and mascot are not part of that license; see
+[Grmlin's brand rules](https://github.com/grmlinjs/grmlin-kit-live-n-public/blob/main/TRADEMARKS.md).
+
+The screenshots are the author's own desktop, with the host name, network
+name, address and window titles replaced.
