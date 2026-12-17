@@ -6,7 +6,8 @@
 
 <p align="center">
   A system monitor, cache cleaner and package viewer for the Omarchy bar.<br />
-  Free and open source (MIT), from <a href="https://grmlin.org">Grmlin</a>.
+  Free and open source (MIT), from <a href="https://grmlin.org">Grmlin</a>.<br />
+  Made by <a href="https://github.com/clarkesp">clarkesp</a> on GitHub.
 </p>
 
 ![Omarchy Everything open over the desktop](preview.png)
@@ -152,7 +153,7 @@ The shell scripts (`collect.sh`, `scan.sh`, `caches.sh`, `packages.sh`,
 
 ## More from Grmlin
 
-This tool is made by the person behind [Grmlin](https://grmlin.org): free, open-source
+This tool is made by [clarkesp](https://github.com/clarkesp), the person behind [Grmlin](https://grmlin.org): free, open-source
 starter kits for people building software on their own. Everything is MIT
 licensed, with no paid tier.
 
