@@ -63,6 +63,8 @@
   "confirmClear": "Sim, limpar %1",
   "cancel": "Cancelar",
   "freed": "Pronto · %1 liberados",
+  "cacheChanged": "Nada foi limpo: as pastas deste cache mudaram desde a medição. Confira o cartão atualizado e clique em Limpar de novo.",
+  "cacheNotCleared": "Não foi possível limpar o cache.",
   "cachesFooter": "Cada programa preenche o cache de novo quando precisa: limpar custa uma primeira execução mais lenta e um novo download, nunca o seu trabalho. No btrfs, o espaço preso a um snapshot do sistema só volta quando o snapshot sai.",
   "cache.go-build": "Cache de build do Go",
   "cache.go-mod": "Módulos do Go",

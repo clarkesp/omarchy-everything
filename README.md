@@ -101,8 +101,9 @@ a detail view, then closes. Arrow keys scroll.
 To clear a cache, click **Clear**, then **Yes, clear** within six seconds.
 The plugin then measures again and tells you how much it freed. pacman's
 package cache and the system journal belong to root: their Clear opens a
-terminal that asks for your password (`sudo paccache -rk1 && sudo paccache
--ruk0`, `sudo journalctl --vacuum-time=2weeks`).
+terminal that asks for your password (`sudo paccache -c
+/var/cache/pacman/pkg -rk1`, then the same with `-ruk0`; `sudo journalctl -D
+/var/log/journal --vacuum-time=2weeks`).
 
 ## What it changes on your system
 
@@ -112,9 +113,12 @@ Nothing, unless you ask it to.
   outside its own cache folder. The only file it writes by itself is the
   result of the home-folder scan, in `~/.cache/omarchy-everything/`.
 - A cache is cleared only after you click Clear and then confirm, with every
-  folder it will empty listed on its card. It empties those folders, or runs the cache's own cleaner (`go clean`,
-  `mise cache clear`, `docker builder prune`, `docker image prune -a`).
-  Programs fill their caches again when they need them.
+  folder it will empty listed on its card. If those folders have changed by
+  the time you confirm, nothing is cleared: the card is updated and you are
+  asked again. It empties those folders, or runs the cache's own cleaner on
+  them (`go clean`). Docker has no folder to show: its cards run
+  `docker builder prune` and `docker image prune -a`. Programs fill their
+  caches again when they need them.
 - The quick buttons on the bar tiles do what the bar's own widgets do:
   `wpctl set-mute`, `bluetoothctl power`, `powerprofilesctl set`, and
   `hyprctl switchxkblayout` for the keyboard tile.

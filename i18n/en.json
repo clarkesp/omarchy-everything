@@ -177,6 +177,8 @@
   "confirmClear": "Yes, clear %1",
   "cancel": "Cancel",
   "freed": "Done · freed %1",
+  "cacheChanged": "Nothing was cleared: this cache's folders changed since they were measured. Check the updated card, then click Clear again.",
+  "cacheNotCleared": "The cache could not be cleared.",
   "cachesFooter": "Each program fills its cache again when it needs it: clearing costs a slower first run and a re-download, never your work. On btrfs, space held by a system snapshot comes back only when that snapshot goes.",
   "cache.npm": "npm",
   "cache.yarn": "Yarn",

@@ -342,10 +342,10 @@ function clamp(v, lo, hi) {
 
 // "bytes<TAB>path" rows (du, find), newest scan first. Paths under home
 // show as ~/...
-function tidyPath(path, home) {
+function tidyPath(path, home, max) {
   var p = String(path || "").replace(/[\u0000-\u001f\u007f]/g, " ")
   if (home && (p === home || p.indexOf(home + "/") === 0)) p = "~" + p.slice(home.length)
-  return p.slice(0, 240)
+  return p.slice(0, max || 240)
 }
 
 function sizeRows(lines, home, limit) {

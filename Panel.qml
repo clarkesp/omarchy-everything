@@ -201,14 +201,16 @@ Panel {
 
   function loadCaches() {
     if (cacheLister.running) return
+    root.confirmId = ""
     root.cachesLoading = true
     cacheLister.running = true
   }
 
-  // First click arms, second clears. Only ids caches.sh listed get here, and
-  // caches.sh checks the id again before touching anything.
+  // First click arms, second clears. The folders on the card go along with the
+  // id: caches.sh clears nothing unless they are still exactly the cache's
+  // folders. Measuring disarms, so a card never changes under a confirmation.
   function clearCache(item) {
-    if (cacheClearer.running) return
+    if (cacheClearer.running || root.cachesLoading) return
     if (root.confirmId !== item.id) {
       root.confirmId = item.id
       root.armedAt = Date.now()
@@ -222,7 +224,7 @@ Panel {
     root.clearingId = item.id
     root.clearingSize = item.size
     root.cacheMessage = ""
-    cacheClearer.command = ["sh", root.cachesScript, "clear", item.id]
+    cacheClearer.command = ["sh", root.cachesScript, "clear", item.id].concat(item.paths)
     cacheClearer.running = true
   }
 
@@ -508,8 +510,15 @@ Panel {
 
   Process {
     id: cacheClearer
-    // Measure again once it is done, to show what it freed.
-    onExited: function() { root.cachesLoading = true; cacheLister.running = true }
+    // Measure again once it is done, to show what it freed, or, when the
+    // folders were not the confirmed ones (3), to show the ones there are now.
+    onExited: function(exitCode) {
+      if (exitCode !== 0) {
+        root.clearingId = ""
+        root.cacheMessage = strings.t(exitCode === 3 ? "cacheChanged" : "cacheNotCleared")
+      }
+      root.loadCaches()
+    }
   }
 
   Timer {
@@ -1324,6 +1333,7 @@ Panel {
                 bordered: true
                 foreground: root.bar.foreground
                 fontFamily: root.bar.fontFamily
+                enabled: !root.cachesLoading && root.clearingId === ""
                 onClicked: root.loadCaches()
               }
               PlainLabel {
@@ -1674,7 +1684,7 @@ Panel {
     // Every folder Clear would empty, so nothing is cleared unseen.
     Repeater {
       model: (cacheCard.item.paths || []).filter(p => p !== "docker")
-      ClickRow { required property string modelData; label: Model.tidyPath(modelData, root.home); value: ""; onOpen: root.openFolder(modelData) }
+      ClickRow { required property string modelData; wrap: true; label: Model.tidyPath(modelData, root.home, 4096); value: ""; onOpen: root.openFolder(modelData) }
     }
     Row {
       spacing: Style.space(8)
@@ -1688,7 +1698,7 @@ Panel {
         selected: cacheCard.armed
         foreground: cacheCard.armed ? root.bar.urgent : root.bar.foreground
         fontFamily: root.bar.fontFamily
-        enabled: cacheCard.item.size > 0 && root.clearingId === ""
+        enabled: cacheCard.item.size > 0 && root.clearingId === "" && !root.cachesLoading
         opacity: enabled ? 1 : 0.45
         onClicked: root.clearCache(cacheCard.item)
       }
@@ -1783,6 +1793,7 @@ Panel {
     property string value: ""
     property color valueColor: root.bar.foreground
     property bool dim: false
+    property bool wrap: false // show a long label in full, on more lines
 
     width: parent ? parent.width : 0
     implicitHeight: Math.max(pairLabel.implicitHeight, pairValue.implicitHeight)
@@ -1795,7 +1806,8 @@ Panel {
       anchors.rightMargin: Style.space(8)
       text: parent.label
       opacity: 0.6
-      elide: Text.ElideRight
+      elide: parent.wrap ? Text.ElideNone : Text.ElideRight
+      wrapMode: parent.wrap ? Text.WrapAnywhere : Text.NoWrap
     }
     PlainLabel {
       id: pairValue
@@ -1813,6 +1825,7 @@ Panel {
     id: clickRow
     property string label: ""
     property string value: ""
+    property bool wrap: false
     signal open()
 
     width: parent ? parent.width : 0
@@ -1829,6 +1842,7 @@ Panel {
       anchors.verticalCenter: parent.verticalCenter
       label: clickRow.label
       value: clickRow.value
+      wrap: clickRow.wrap
     }
     MouseArea {
       id: clickMouse

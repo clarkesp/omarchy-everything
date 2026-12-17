@@ -3,10 +3,14 @@
 #   caches.sh list         one row per cache that exists:
 #                          id <TAB> bytes <TAB> needs-root (0/1) <TAB> path
 #                          and one more <TAB> path for each further folder
-#   caches.sh clear <id>   clear one cache, by id. The id is checked against
+#   caches.sh clear <id> <folder>...
+#                          clear one cache, by id. The id is checked against
 #                          the fixed list below, or, for "dir:<name>", must be
-#                          a plain folder directly inside ~/.cache: a path is
-#                          never taken from the caller.
+#                          a plain folder directly inside ~/.cache. The folders
+#                          are the ones the user was shown and confirmed. They
+#                          are only compared: if the cache's folders are not
+#                          exactly those any more, nothing is cleared and the
+#                          exit code is 3.
 # Every cache here is refilled by its program when needed. Caches that need
 # root (pacman's package cache, the journal) open a terminal that asks for
 # the password instead of clearing here.
@@ -21,6 +25,8 @@ case "$d" in /?*) ;; *) d="$HOME/.local/share" ;; esac
 
 ids="npm yarn pnpm bun go-build go-mod mise uv pip composer node-gyp yay paru
 chromium google-chrome browsers jetbrains tracker thumbnails trash pacman"
+pacman_dir=/var/cache/pacman/pkg
+journal_dir=/var/log/journal
 
 # A folder this script may measure and clear: an absolute path to a real
 # folder, not a link, with no control characters (the output is tab and line
@@ -41,7 +47,7 @@ with_folders() {
     yarn) set -- "$c/yarn" "$HOME/.yarn/berry/cache" ;;
     pnpm) set -- "$d/pnpm/store" "$c/pnpm" ;;
     bun) set -- "$HOME/.bun/install/cache" "$c/bun" "$c/.bun" ;;
-    # go and mise clear their own caches, so ask them where those are.
+    # go and mise can keep their caches anywhere, so ask them where.
     go-build) set -- "$(go env GOCACHE 2>/dev/null)" ;;
     go-mod) set -- "$(go env GOMODCACHE 2>/dev/null)" ;;
     mise) set -- "$(mise cache path 2>/dev/null)" ;;
@@ -58,7 +64,7 @@ with_folders() {
     tracker) set -- "$c/tracker3" ;;
     thumbnails) set -- "$c/thumbnails" ;;
     trash) set -- "$d/Trash/files" "$d/Trash/info" ;;
-    pacman) set -- /var/cache/pacman/pkg ;;
+    pacman) set -- "$pacman_dir" ;;
     *) return 2 ;;
   esac
   left=$#
@@ -111,9 +117,9 @@ list() {
       esac
     done
   fi
-  if command -v journalctl >/dev/null 2>&1; then
-    j=$(journalctl --disk-usage 2>/dev/null | grep -oE '[0-9.]+[KMGT]' | head -n 1)
-    [ -n "$j" ] && printf 'journal\t%s\t1\t/var/log/journal\n' "$(human_to_bytes "$j")"
+  if usable "$journal_dir" && command -v journalctl >/dev/null 2>&1; then
+    j=$(journalctl -D "$journal_dir" --disk-usage 2>/dev/null | grep -oE '[0-9.]+[KMGT]' | head -n 1)
+    [ -n "$j" ] && printf 'journal\t%s\t1\t%s\n' "$(human_to_bytes "$j")" "$journal_dir"
   fi
   # Folders in ~/.cache the list above doesn't cover, 50 MB and up.
   for other in "$c"/* "$c"/.[!.]*; do
@@ -148,31 +154,58 @@ in_terminal() {
   omarchy-launch-floating-terminal-with-presentation "$1" >/dev/null 2>&1 &
 }
 
+# A list of folders in a form two lists can be compared in. The count comes
+# first, so one odd path can never pass for two.
+listed() { printf '%s\n' "$#" "$@"; }
+
+changed() { echo "changed: $id" >&2; exit 3; }
+
+# Clear the cache in $id, whose folders are now "$@": only if those are exactly
+# the folders the user confirmed. Each way of clearing is held to these same
+# folders, and none of them looks its folders up again.
+clear_confirmed() {
+  [ "$(listed "$@")" = "$confirmed" ] || changed
+  case "$id" in
+    # Go module files are read-only, and the build cache folder also holds
+    # fuzzing data worth keeping: go clears both, told which folder to use.
+    go-build) GOCACHE="$1" go clean -cache ;;
+    go-mod) GOMODCACHE="$1" go clean -modcache ;;
+    docker-build) timeout 300 docker builder prune -f >/dev/null 2>&1 ;;
+    docker-images) timeout 300 docker image prune -a -f >/dev/null 2>&1 ;;
+    pacman) in_terminal "sudo paccache -c $pacman_dir -rk1 && sudo paccache -c $pacman_dir -ruk0" ;;
+    journal) in_terminal "sudo journalctl -D $journal_dir --vacuum-time=2weeks" ;;
+    # mise too: its own "cache clear" also deletes things outside this folder.
+    *) empty_folders "$@" ;;
+  esac
+  return 0
+}
+
+# clear_one <id> <folder>...: the folders are what the card showed.
 clear_one() {
-  id="$1"
+  id=$1; shift
+  confirmed=$(listed "$@")
   case "$id" in
     dir:*)
       name=${id#dir:}
       case "$name" in ""|.|..|*/*) echo "refused: $id" >&2; exit 2 ;; esac
       covered "$name" && { echo "refused: $id" >&2; exit 2; }
-      empty_folders "$c/$name"
+      usable "$c/$name" || changed
+      clear_confirmed "$c/$name"
       return
       ;;
-    go-build) command -v go >/dev/null && go clean -cache; return ;;
-    # Module files are read-only; only go can remove them cleanly.
-    go-mod) command -v go >/dev/null && go clean -modcache; return ;;
-    mise) command -v mise >/dev/null && mise cache clear >/dev/null 2>&1; return ;;
-    docker-build) timeout 300 docker builder prune -f >/dev/null 2>&1; return ;;
-    docker-images) timeout 300 docker image prune -a -f >/dev/null 2>&1; return ;;
-    pacman) in_terminal "sudo paccache -rk1 && sudo paccache -ruk0"; return ;;
-    journal) in_terminal "sudo journalctl --vacuum-time=2weeks"; return ;;
+    docker-build|docker-images) clear_confirmed docker; return ;;
+    journal) usable "$journal_dir" || changed; clear_confirmed "$journal_dir"; return ;;
   esac
-  with_folders "$id" empty_folders
-  [ $? -ne 2 ] || { echo "refused: $id" >&2; exit 2; }
+  with_folders "$id" clear_confirmed
+  case $? in
+    1) changed ;; # none of its folders is left
+    2) echo "refused: $id" >&2; exit 2 ;;
+  esac
 }
 
 case "${1:-}" in
   list) list ;;
-  clear) [ $# -eq 2 ] || exit 2; clear_one "$2" ;;
-  *) echo "usage: caches.sh list | clear <id>" >&2; exit 2 ;;
+  clear) [ $# -ge 3 ] || { echo "refused: clear needs the folders that were confirmed" >&2; exit 2; }
+    shift; clear_one "$@" ;;
+  *) echo "usage: caches.sh list | clear <id> <folder>..." >&2; exit 2 ;;
 esac

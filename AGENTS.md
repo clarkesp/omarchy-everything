@@ -21,7 +21,7 @@ widgets, caches and packages.
 | `Model.js` | pure parsing: turns script output into objects. No files, no shell. Everything untrusted is cut to fixed lengths and counts here |
 | `collect.sh` | the once-a-second snapshot (`slow` adds the every-five-seconds parts). Read only |
 | `scan.sh` | the click-to-run looks: `storage`, `storage-saved`, `docker`, `browser`, `zed`. Only `storage` writes, to `~/.cache/omarchy-everything/` |
-| `caches.sh` | `list` every cache with its size and all its folders; `clear <id>` clears one. Both get their folders from `with_folders`, one argument per folder: never join paths into one string. Ids come from a fixed list in the script, or `dir:<name>` for a plain folder in `~/.cache`; a path is never taken from the caller. Root caches open a terminal |
+| `caches.sh` | `list` every cache with its size and all its folders; `clear <id> <folder>...` clears one, only if its folders are still exactly the confirmed ones (exit 3 if not). Both get their folders from `with_folders`, one argument per folder: never join paths into one string. Ids come from a fixed list in the script, or `dir:<name>` for a plain folder in `~/.cache`; the folders from the caller are only compared, never used as targets. Root caches open a terminal |
 | `packages.sh` | every installed package by manager (`@pacman`, `@mise`, `@npm`, ...). Read only |
 | `names.sh` | `id <TAB> display name` from every plugin manifest, to label the bar tiles |
 | `i18n/` | strings; `en.json` is complete, `pt.json` covers Portuguese, `pt-BR.json` falls back to it |
@@ -36,7 +36,9 @@ QML.
 1. **Nothing changes without the user asking.** The drop-down reads; it
    writes only its storage scan. Clearing a cache takes Clear, then a
    confirming click at least 0.7 s later (`clearCache` in `Panel.qml`).
-   Never weaken that, and never add a clear that takes a path from QML.
+   The card's folders go with the id, and `clear_confirmed` in `caches.sh`
+   clears nothing if they differ from the current ones. Never weaken that,
+   and never clear a folder because QML named it.
 2. **Commands run by argv** (`Util.execArgv`, `Process.command` arrays),
    never through a shell string with data in it.
 3. **All text is plain** (`PlainLabel`, `textFormat: Text.PlainText`):
