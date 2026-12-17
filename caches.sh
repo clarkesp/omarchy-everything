@@ -2,6 +2,7 @@
 # Caches Omarchy Everything can show and clear.
 #   caches.sh list         one row per cache that exists:
 #                          id <TAB> bytes <TAB> needs-root (0/1) <TAB> path
+#                          and one more <TAB> path for each further folder
 #   caches.sh clear <id>   clear one cache, by id. The id is checked against
 #                          the fixed list below, or, for "dir:<name>", must be
 #                          a plain folder directly inside ~/.cache: a path is
@@ -11,64 +12,96 @@
 # the password instead of clearing here.
 export LC_ALL=C
 set -u
-c="${XDG_CACHE_HOME:-$HOME/.cache}"
-d="${XDG_DATA_HOME:-$HOME/.local/share}"
+case "$HOME" in /?*) ;; *) echo "caches.sh: HOME is not a folder path" >&2; exit 2 ;; esac
+# A relative XDG path is invalid by the XDG spec: use the default instead.
+c="${XDG_CACHE_HOME:-}"
+case "$c" in /?*) ;; *) c="$HOME/.cache" ;; esac
+d="${XDG_DATA_HOME:-}"
+case "$d" in /?*) ;; *) d="$HOME/.local/share" ;; esac
 
-# id|needs-root|folders measured and cleared (space separated)
-known() {
-  cat <<EOF
-npm|0|$HOME/.npm/_cacache $HOME/.npm/_npx
-yarn|0|$c/yarn $HOME/.yarn/berry/cache
-pnpm|0|$d/pnpm/store $c/pnpm
-bun|0|$HOME/.bun/install/cache $c/bun $c/.bun
-go-build|0|$c/go-build
-go-mod|0|$HOME/go/pkg/mod
-mise|0|$c/mise
-uv|0|$c/uv
-pip|0|$c/pip
-composer|0|$c/composer
-node-gyp|0|$c/node-gyp
-yay|0|$c/yay
-paru|0|$c/paru
-chromium|0|$c/chromium
-google-chrome|0|$c/google-chrome
-browsers|0|$c/ms-playwright $c/puppeteer $c/chromium-headless
-jetbrains|0|$c/JetBrains
-tracker|0|$c/tracker3
-thumbnails|0|$c/thumbnails
-trash|0|$d/Trash/files $d/Trash/info
-pacman|1|/var/cache/pacman/pkg
-EOF
+ids="npm yarn pnpm bun go-build go-mod mise uv pip composer node-gyp yay paru
+chromium google-chrome browsers jetbrains tracker thumbnails trash pacman"
+
+# A folder this script may measure and clear: an absolute path to a real
+# folder, not a link, with no control characters (the output is tab and line
+# separated).
+usable() {
+  case "$1" in /|"$HOME"|"$HOME/"|*[[:cntrl:]]*) return 1 ;; /*) ;; *) return 1 ;; esac
+  [ -d "$1" ] && [ ! -L "$1" ]
+}
+
+# with_folders <id> <function>: call the function with the cache's usable
+# folders, each as its own argument. Measuring, showing and clearing all get
+# their folders here, so they always agree, and a space or a * in a path stays
+# part of that path. Returns 1 when the cache has no folder, 2 for an unknown id.
+with_folders() {
+  then_run=$2
+  case "$1" in
+    npm) set -- "$HOME/.npm/_cacache" "$HOME/.npm/_npx" ;;
+    yarn) set -- "$c/yarn" "$HOME/.yarn/berry/cache" ;;
+    pnpm) set -- "$d/pnpm/store" "$c/pnpm" ;;
+    bun) set -- "$HOME/.bun/install/cache" "$c/bun" "$c/.bun" ;;
+    # go and mise clear their own caches, so ask them where those are.
+    go-build) set -- "$(go env GOCACHE 2>/dev/null)" ;;
+    go-mod) set -- "$(go env GOMODCACHE 2>/dev/null)" ;;
+    mise) set -- "$(mise cache path 2>/dev/null)" ;;
+    uv) set -- "$c/uv" ;;
+    pip) set -- "$c/pip" ;;
+    composer) set -- "$c/composer" ;;
+    node-gyp) set -- "$c/node-gyp" ;;
+    yay) set -- "$c/yay" ;;
+    paru) set -- "$c/paru" ;;
+    chromium) set -- "$c/chromium" ;;
+    google-chrome) set -- "$c/google-chrome" ;;
+    browsers) set -- "$c/ms-playwright" "$c/puppeteer" "$c/chromium-headless" ;;
+    jetbrains) set -- "$c/JetBrains" ;;
+    tracker) set -- "$c/tracker3" ;;
+    thumbnails) set -- "$c/thumbnails" ;;
+    trash) set -- "$d/Trash/files" "$d/Trash/info" ;;
+    pacman) set -- /var/cache/pacman/pkg ;;
+    *) return 2 ;;
+  esac
+  left=$#
+  while [ "$left" -gt 0 ]; do
+    folder=$1; shift
+    if usable "$folder"; then set -- "$@" "$folder"; fi
+    left=$((left - 1))
+  done
+  [ $# -gt 0 ] || return 1
+  "$then_run" "$@"
+}
+
+# Names in ~/.cache the list above covers, or that are Omarchy's own: never
+# offered, or cleared, as a "dir:" cache.
+covered() {
+  case "$1" in
+    yarn|pnpm|bun|.bun|go-build|mise|uv|pip|composer|node-gyp|yay|paru) return 0 ;;
+    chromium|google-chrome|ms-playwright|puppeteer|chromium-headless) return 0 ;;
+    JetBrains|tracker3|thumbnails|omarchy|omarchy-everything) return 0 ;;
+  esac
+  return 1
 }
 
 size_of() {
-  # Folders that don't exist count as nothing; du's errors are noise.
+  # du's errors are noise.
   total=0
   for p in "$@"; do
-    [ -d "$p" ] || continue
-    s=$(nice -n 19 du -s -B1 "$p" 2>/dev/null | cut -f1)
+    s=$(nice -n 19 du -s -B1 -- "$p" 2>/dev/null | cut -f1)
     total=$((total + ${s:-0}))
   done
   echo "$total"
 }
 
-any_exists() {
-  for p in "$@"; do [ -d "$p" ] && return 0; done
-  return 1
-}
-
-# Folders in ~/.cache the list above doesn't cover, 50 MB and up.
-covered_names() {
-  known | cut -d'|' -f3 | tr ' ' '\n' | grep "^$c/" | sed "s|^$c/||; s|/.*||" | sort -u
+# One row for the cache in $id, naming every folder a clear would empty.
+row() {
+  root=0; [ "$id" = pacman ] && root=1
+  printf '%s\t%s\t%s' "$id" "$(size_of "$@")" "$root"
+  printf '\t%s' "$@"
+  printf '\n'
 }
 
 list() {
-  known | while IFS='|' read -r id root paths; do
-    # shellcheck disable=SC2086
-    any_exists $paths || continue
-    # shellcheck disable=SC2086
-    printf '%s\t%s\t%s\t%s\n' "$id" "$(size_of $paths)" "$root" "$(echo $paths | cut -d' ' -f1)"
-  done
+  for id in $ids; do with_folders "$id" row; done
   if command -v docker >/dev/null 2>&1; then
     # Docker measures its own: build cache and images nothing uses.
     timeout 10 docker system df --format '{{.Type}}\t{{.Reclaimable}}' 2>/dev/null | while IFS="$(printf '\t')" read -r type reclaim; do
@@ -82,15 +115,15 @@ list() {
     j=$(journalctl --disk-usage 2>/dev/null | grep -oE '[0-9.]+[KMGT]' | head -n 1)
     [ -n "$j" ] && printf 'journal\t%s\t1\t/var/log/journal\n' "$(human_to_bytes "$j")"
   fi
-  covered=$(covered_names)
-  for p in "$c"/* "$c"/.[!.]*; do
-    [ -d "$p" ] && [ ! -L "$p" ] || continue
-    name=$(basename "$p")
-    echo "$covered" | grep -qxF "$name" && continue
-    case "$name" in omarchy-everything|omarchy) continue ;; esac
-    s=$(size_of "$p")
-    [ "$s" -ge 52428800 ] && printf 'dir:%s\t%s\t0\t%s\n' "$name" "$s" "$p"
+  # Folders in ~/.cache the list above doesn't cover, 50 MB and up.
+  for other in "$c"/* "$c"/.[!.]*; do
+    usable "$other" || continue
+    name=${other##*/}
+    covered "$name" && continue
+    s=$(size_of "$other")
+    [ "$s" -ge 52428800 ] && printf 'dir:%s\t%s\t0\t%s\n' "$name" "$s" "$other"
   done
+  return 0
 }
 
 # "1.2GB", "650.3MB (40%)", "94.3M" -> bytes.
@@ -106,7 +139,7 @@ human_to_bytes() {
 # Remove what is inside each folder, keeping the folder itself.
 empty_folders() {
   for p in "$@"; do
-    [ -d "$p" ] && [ ! -L "$p" ] || continue
+    usable "$p" || continue
     find "$p" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + 2>/dev/null
   done
 }
@@ -121,7 +154,7 @@ clear_one() {
     dir:*)
       name=${id#dir:}
       case "$name" in ""|.|..|*/*) echo "refused: $id" >&2; exit 2 ;; esac
-      covered_names | grep -qxF "$name" && { echo "refused: $id" >&2; exit 2; }
+      covered "$name" && { echo "refused: $id" >&2; exit 2; }
       empty_folders "$c/$name"
       return
       ;;
@@ -134,11 +167,8 @@ clear_one() {
     pacman) in_terminal "sudo paccache -rk1 && sudo paccache -ruk0"; return ;;
     journal) in_terminal "sudo journalctl --vacuum-time=2weeks"; return ;;
   esac
-  row=$(known | awk -F'|' -v id="$id" '$1 == id')
-  [ -n "$row" ] || { echo "refused: $id" >&2; exit 2; }
-  paths=$(echo "$row" | cut -d'|' -f3)
-  # shellcheck disable=SC2086
-  empty_folders $paths
+  with_folders "$id" empty_folders
+  [ $? -ne 2 ] || { echo "refused: $id" >&2; exit 2; }
 }
 
 case "${1:-}" in

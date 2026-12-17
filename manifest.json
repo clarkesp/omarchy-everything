@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "io.github.clarkesp.omarchy-everything",
   "name": "Omarchy Everything",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "author": "clarkesp",
   "license": "MIT",
   "description": "Your whole machine in one screen-sized drop-down: vitals, processes, storage, every widget on your bar, caches you can clear, and every installed package.",

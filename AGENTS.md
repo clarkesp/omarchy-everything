@@ -21,7 +21,7 @@ widgets, caches and packages.
 | `Model.js` | pure parsing: turns script output into objects. No files, no shell. Everything untrusted is cut to fixed lengths and counts here |
 | `collect.sh` | the once-a-second snapshot (`slow` adds the every-five-seconds parts). Read only |
 | `scan.sh` | the click-to-run looks: `storage`, `storage-saved`, `docker`, `browser`, `zed`. Only `storage` writes, to `~/.cache/omarchy-everything/` |
-| `caches.sh` | `list` every cache with its size; `clear <id>` clears one. Ids come from a fixed list in the script, or `dir:<name>` for a plain folder in `~/.cache`; a path is never taken from the caller. Root caches open a terminal |
+| `caches.sh` | `list` every cache with its size and all its folders; `clear <id>` clears one. Both get their folders from `with_folders`, one argument per folder: never join paths into one string. Ids come from a fixed list in the script, or `dir:<name>` for a plain folder in `~/.cache`; a path is never taken from the caller. Root caches open a terminal |
 | `packages.sh` | every installed package by manager (`@pacman`, `@mise`, `@npm`, ...). Read only |
 | `names.sh` | `id <TAB> display name` from every plugin manifest, to label the bar tiles |
 | `i18n/` | strings; `en.json` is complete, `pt.json` covers Portuguese, `pt-BR.json` falls back to it |
@@ -45,7 +45,8 @@ QML.
 4. **Nothing runs while closed.** Timers run on `root.opened`; heavy scans
    run when their view opens or a button is clicked.
 5. **Never clear a real cache to test.** Ask the user first. `caches.sh list`
-   is safe to run; `caches.sh clear` is not.
+   is safe to run; `caches.sh clear` is not. `sh tests/caches.test.sh` tests
+   clearing on made-up folders in a temporary home.
 6. **Ask before pushing**, and before anything with `sudo`.
 7. **Screenshots for the repo** must not show the host name, Wi-Fi name, IP
    address or window titles: replace them (see the README's license note).

@@ -602,7 +602,7 @@ function ago(ms, nowMs) {
 
 // ---------- Caches, packages and the bar's apps ----------
 
-// caches.sh list: id, bytes, needs root, path. Ids are checked again by
+// caches.sh list: id, bytes, needs root, then every folder. Ids are checked again by
 // caches.sh before anything is cleared; here they only need to look right.
 function cacheList(lines) {
   var out = []
@@ -614,7 +614,8 @@ function cacheList(lines) {
       id: id,
       size: num(w[1], 0),
       root: w[2] === "1",
-      path: String(w[3]).replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, 240),
+      // Every folder a clear empties, in full: all are shown before confirming.
+      paths: w.slice(3).map(function(p) { return p.replace(/[\u0000-\u001f\u007f]/g, " ") }),
       // A folder found in ~/.cache rather than one from the fixed list.
       other: id.indexOf("dir:") === 0,
       name: id.indexOf("dir:") === 0 ? clean(id.slice(4)) : id

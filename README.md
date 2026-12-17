@@ -111,8 +111,8 @@ Nothing, unless you ask it to.
 - It never writes to your configuration, the bar layout, or any file
   outside its own cache folder. The only file it writes by itself is the
   result of the home-folder scan, in `~/.cache/omarchy-everything/`.
-- A cache is cleared only after you click Clear and then confirm. It
-  empties that cache's folder, or runs the cache's own cleaner (`go clean`,
+- A cache is cleared only after you click Clear and then confirm, with every
+  folder it will empty listed on its card. It empties those folders, or runs the cache's own cleaner (`go clean`,
   `mise cache clear`, `docker builder prune`, `docker image prune -a`).
   Programs fill their caches again when they need them.
 - The quick buttons on the bar tiles do what the bar's own widgets do:
@@ -144,6 +144,7 @@ Tests for the parsing, without the shell:
 
 ```sh
 node tests/model.test.mjs
+sh tests/caches.test.sh
 omarchy plugin validate .
 ```
 

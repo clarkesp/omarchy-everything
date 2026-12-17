@@ -1671,7 +1671,11 @@ Panel {
     value: root.bytesText(item.size)
 
     Note { visible: text !== ""; text: root.cacheHint(cacheCard.item) }
-    ClickRow { visible: cacheCard.item.path !== "docker"; label: Model.tidyPath(cacheCard.item.path, root.home); value: ""; onOpen: root.openFolder(cacheCard.item.path) }
+    // Every folder Clear would empty, so nothing is cleared unseen.
+    Repeater {
+      model: (cacheCard.item.paths || []).filter(p => p !== "docker")
+      ClickRow { required property string modelData; label: Model.tidyPath(modelData, root.home); value: ""; onOpen: root.openFolder(modelData) }
+    }
     Row {
       spacing: Style.space(8)
       Button {

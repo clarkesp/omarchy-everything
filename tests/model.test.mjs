@@ -188,13 +188,14 @@ test("docker, browser and zed scans", () => {
 })
 
 test("cache list: sorted, odd ids dropped, other folders marked", () => {
-  const list = M.cacheList(["npm\t100\t0\t/home/u/.npm/_cacache", "bun\t900\t0\t/home/u/.bun", "pacman\t50\t1\t/var/cache/pacman/pkg",
+  const list = M.cacheList(["npm\t100\t0\t/home/u/.npm/_cacache\t/home/u/.npm/_npx", "bun\t900\t0\t/home/u/.bun", "pacman\t50\t1\t/var/cache/pacman/pkg",
     "dir:electron\t70\t0\t/home/u/.cache/electron", "../etc\t5\t0\t/etc", "dir:a/b\t5\t0\tx", "short"])
   same(list.map(c => c.id), ["bun", "npm", "dir:electron", "pacman"])
   assert.equal(list[3].root, true)
   assert.equal(list[2].other, true)
   assert.equal(list[2].name, "electron")
   assert.equal(M.cacheTotal(list), 1120)
+  same(list[1].paths, ["/home/u/.npm/_cacache", "/home/u/.npm/_npx"]) // every folder is shown
 })
 
 test("packages: managers, reasons, packagers and grouping", () => {
